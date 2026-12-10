@@ -1,0 +1,16 @@
+{
+  "name": "event-ticket-booking-system",
+  "private": true,
+  "version": "1.0.0",
+  "workspaces": ["backend"],
+  "scripts": {
+    "dev": "npm run dev -w backend",
+    "build": "npm run build -w backend",
+    "test": "npm run test -w backend",
+    "test:coverage": "npm run test:coverage -w backend"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}
+
