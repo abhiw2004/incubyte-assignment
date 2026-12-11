@@ -6,6 +6,7 @@ import { openDatabase } from "./database.js";
 import { ApiError } from "./errors.js";
 import { hashPassword, signToken, verifyPassword, verifyToken } from "./security.js";
 import type { AuthUser, Role } from "./types.js";
+import { validateEventInput, validatePositiveInteger } from "./validation.js";
 
 interface AppOptions {
   databaseFile?: string;
@@ -20,11 +21,33 @@ interface UserRow {
   role: Role;
 }
 
+interface EventRow {
+  id: string;
+  code: string;
+  name: string;
+  venue: string;
+  category: string;
+  starts_at: string;
+  ticket_price: number;
+  seats_available: number;
+}
+
 interface AuthenticatedRequest extends Request {
   user?: AuthUser;
 }
 
 const emailPattern = /^\S+@\S+\.\S+$/;
+
+const eventJson = (event: EventRow) => ({
+  id: event.id,
+  code: event.code,
+  name: event.name,
+  venue: event.venue,
+  category: event.category,
+  startsAt: event.starts_at,
+  ticketPrice: event.ticket_price,
+  seatsAvailable: event.seats_available,
+});
 
 export function createApp(options: AppOptions = {}) {
   const database = openDatabase(
@@ -54,6 +77,25 @@ export function createApp(options: AppOptions = {}) {
     if (!user) return next(new ApiError(401, "A valid authentication token is required"));
     request.user = user;
     next();
+  };
+
+  const requireAdmin = (
+    request: AuthenticatedRequest,
+    _response: Response,
+    next: NextFunction,
+  ) => {
+    if (request.user?.role !== "admin") {
+      return next(new ApiError(403, "Admin access is required"));
+    }
+    next();
+  };
+
+  const resourceId = (request: AuthenticatedRequest): string => {
+    const id = request.params.id;
+    if (typeof id !== "string" || !id) {
+      throw new ApiError(400, "A valid resource ID is required");
+    }
+    return id;
   };
 
   app.get("/api/health", (_request, response) => {
@@ -116,6 +158,160 @@ export function createApp(options: AppOptions = {}) {
       .get(request.user!.id);
     if (!user) throw new ApiError(404, "User not found");
     response.json(user);
+  }));
+
+  app.get("/api/events", authenticate, route((_request, response) => {
+    const events = database.prepare(`
+      SELECT * FROM events
+      WHERE starts_at > ?
+      ORDER BY starts_at
+    `).all(new Date().toISOString()) as unknown as EventRow[];
+
+    response.json(events.map(eventJson));
+  }));
+
+  app.get("/api/events/search", authenticate, route((request, response) => {
+    const clauses = ["starts_at > ?"];
+    const values: Array<string | number> = [new Date().toISOString()];
+    const queryText = (value: unknown) => typeof value === "string" && value.trim()
+      ? value.trim()
+      : undefined;
+
+    const name = queryText(request.query.name ?? request.query.q);
+    const venue = queryText(request.query.venue);
+    const category = queryText(request.query.category);
+    if (name) {
+      clauses.push("name LIKE ?");
+      values.push(`%${name}%`);
+    }
+    if (venue) {
+      clauses.push("venue LIKE ?");
+      values.push(`%${venue}%`);
+    }
+    if (category) {
+      clauses.push("category = ?");
+      values.push(category.toLowerCase());
+    }
+
+    for (const [key, operator] of [["dateFrom", ">="], ["dateTo", "<="]] as const) {
+      const raw = queryText(request.query[key]);
+      if (!raw) continue;
+      if (Number.isNaN(Date.parse(raw))) throw new ApiError(400, `${key} must be a valid date`);
+      clauses.push(`starts_at ${operator} ?`);
+      values.push(new Date(raw).toISOString());
+    }
+
+    for (const [key, operator] of [["minPrice", ">="], ["maxPrice", "<="]] as const) {
+      const raw = queryText(request.query[key]);
+      if (!raw) continue;
+      const price = Number(raw);
+      if (!Number.isFinite(price) || price < 0) {
+        throw new ApiError(400, `${key} must be zero or greater`);
+      }
+      clauses.push(`ticket_price ${operator} ?`);
+      values.push(price);
+    }
+
+    const events = database.prepare(`
+      SELECT * FROM events
+      WHERE ${clauses.join(" AND ")}
+      ORDER BY starts_at
+    `).all(...values) as unknown as EventRow[];
+
+    response.json(events.map(eventJson));
+  }));
+
+  app.post("/api/events", authenticate, requireAdmin, route((request, response) => {
+    const event = validateEventInput(request.body);
+    const id = randomUUID();
+    const now = new Date().toISOString();
+
+    try {
+      database.prepare(`
+        INSERT INTO events (
+          id, code, name, venue, category, starts_at,
+          ticket_price, seats_available, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        event.code,
+        event.name,
+        event.venue,
+        event.category,
+        event.startsAt,
+        event.ticketPrice,
+        event.seatsAvailable,
+        now,
+        now,
+      );
+    } catch (error) {
+      if (String(error).includes("UNIQUE")) {
+        throw new ApiError(409, "Event code already exists");
+      }
+      throw error;
+    }
+
+    response.status(201).json({ id, ...event });
+  }));
+
+  app.put("/api/events/:id", authenticate, requireAdmin, route((request, response) => {
+    const id = resourceId(request);
+    const event = validateEventInput(request.body);
+
+    try {
+      const result = database.prepare(`
+        UPDATE events SET
+          code = ?, name = ?, venue = ?, category = ?, starts_at = ?,
+          ticket_price = ?, seats_available = ?, updated_at = ?
+        WHERE id = ?
+      `).run(
+        event.code,
+        event.name,
+        event.venue,
+        event.category,
+        event.startsAt,
+        event.ticketPrice,
+        event.seatsAvailable,
+        new Date().toISOString(),
+        id,
+      );
+      if (!result.changes) throw new ApiError(404, "Event not found");
+    } catch (error) {
+      if (String(error).includes("UNIQUE")) {
+        throw new ApiError(409, "Event code already exists");
+      }
+      throw error;
+    }
+
+    response.json({ id, ...event });
+  }));
+
+  app.delete("/api/events/:id", authenticate, requireAdmin, route((request, response) => {
+    const id = resourceId(request);
+    try {
+      const result = database.prepare("DELETE FROM events WHERE id = ?").run(id);
+      if (!result.changes) throw new ApiError(404, "Event not found");
+    } catch (error) {
+      if (String(error).includes("FOREIGN KEY")) {
+        throw new ApiError(409, "Events with booking history cannot be deleted");
+      }
+      throw error;
+    }
+    response.status(204).end();
+  }));
+
+  app.post("/api/events/:id/add-seats", authenticate, requireAdmin, route((request, response) => {
+    const id = resourceId(request);
+    const seats = validatePositiveInteger(request.body.seats, "Seats");
+    const result = database.prepare(`
+      UPDATE events
+      SET seats_available = seats_available + ?, updated_at = ?
+      WHERE id = ?
+    `).run(seats, new Date().toISOString(), id);
+    if (!result.changes) throw new ApiError(404, "Event not found");
+
+    const event = database.prepare("SELECT * FROM events WHERE id = ?").get(id) as unknown as EventRow;
+    response.json(eventJson(event));
   }));
 
   app.use((_request, _response, next) => next(new ApiError(404, "Route not found")));

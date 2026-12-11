@@ -2,9 +2,9 @@
 
 Evently is a full-stack event discovery and ticket booking application being developed for the Incubyte TDD assessment.
 
-## Current milestone: project foundation and authentication
+## Current milestone: event administration and discovery
 
-This first milestone establishes:
+The backend currently includes:
 
 - a TypeScript and Express backend;
 - a persistent SQLite database schema for users, events, and bookings;
@@ -12,9 +12,12 @@ This first milestone establishes:
 - HMAC-SHA256 JWT creation and verification;
 - customer registration and login endpoints;
 - an authenticated profile endpoint; and
-- integration tests using a fresh on-disk SQLite database per test.
+- integration tests using a fresh on-disk SQLite database per test;
+- admin-only event creation, editing, deletion, and capacity management;
+- upcoming-event listing and chronological ordering; and
+- search by name, venue, category, date range, and price range.
 
-Later milestones will add event management and search, transactional booking and cancellation, and the React/Tailwind frontend.
+Later milestones will add transactional booking and cancellation, followed by the React/Tailwind frontend.
 
 ## Requirements
 
@@ -26,6 +29,7 @@ Later milestones will add event management and search, transactional booking and
 ```bash
 npm install
 copy .env.example .env
+npm run db:seed
 npm run dev
 ```
 
@@ -38,7 +42,10 @@ npm run dev
 npm run build
 npm test
 npm run test:coverage
+npm run db:seed
 ```
+
+The seed command creates sample events and a local administrator account. Unless overridden through environment variables, use `admin@evently.dev` and `Admin123!`. Change these development credentials before deploying the application.
 
 ## Available endpoints
 
@@ -48,6 +55,14 @@ npm run test:coverage
 | POST | `/api/auth/register` | Public | Create a customer account |
 | POST | `/api/auth/login` | Public | Authenticate and receive a JWT |
 | GET | `/api/auth/me` | Authenticated | Read the current user's profile |
+| GET | `/api/events` | Authenticated | List upcoming events |
+| GET | `/api/events/search` | Authenticated | Search and filter upcoming events |
+| POST | `/api/events` | Admin | Create an event |
+| PUT | `/api/events/:id` | Admin | Update an event |
+| DELETE | `/api/events/:id` | Admin | Delete an event |
+| POST | `/api/events/:id/add-seats` | Admin | Increase available seats |
+
+Search accepts `q` or `name`, `venue`, `category`, `dateFrom`, `dateTo`, `minPrice`, and `maxPrice` query parameters.
 
 ## My AI Usage
 
@@ -57,7 +72,7 @@ I used OpenAI Codex (ChatGPT) as a coding collaborator.
 
 ### How I used it
 
-For this milestone, I used Codex to interpret the assessment requirements, propose the four-commit delivery plan, create the TypeScript project foundation, draft the SQLite schema, implement the authentication flow, and generate integration test cases. I reviewed the resulting design through automated tests and TypeScript compilation.
+I used Codex to interpret the assessment requirements, propose the four-commit delivery plan, create the TypeScript project foundation, draft the SQLite schema, implement authentication, design the event administration and search APIs, and generate integration test cases. I reviewed the resulting design through automated tests, coverage reports, and TypeScript compilation.
 
 ### Reflection
 

@@ -6,3 +6,13 @@ export interface AuthUser {
   role: Role;
 }
 
+export interface EventInput {
+  code: string;
+  name: string;
+  venue: string;
+  category: string;
+  startsAt: string;
+  ticketPrice: number;
+  seatsAvailable: number;
+}
+
