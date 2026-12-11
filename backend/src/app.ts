@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
-import { openDatabase } from "./database.js";
+import { inTransaction, openDatabase } from "./database.js";
 import { ApiError } from "./errors.js";
 import { hashPassword, signToken, verifyPassword, verifyToken } from "./security.js";
 import type { AuthUser, Role } from "./types.js";
@@ -30,6 +30,17 @@ interface EventRow {
   starts_at: string;
   ticket_price: number;
   seats_available: number;
+}
+
+interface BookingRow {
+  id: string;
+  user_id: string;
+  event_id: string;
+  tickets: number;
+  total_price: number;
+  booked_at: string;
+  status: "confirmed" | "cancelled";
+  cancelled_at: string | null;
 }
 
 interface AuthenticatedRequest extends Request {
@@ -312,6 +323,131 @@ export function createApp(options: AppOptions = {}) {
 
     const event = database.prepare("SELECT * FROM events WHERE id = ?").get(id) as unknown as EventRow;
     response.json(eventJson(event));
+  }));
+
+  app.post("/api/events/:id/book", authenticate, route((request, response) => {
+    const eventId = resourceId(request);
+    const tickets = validatePositiveInteger(request.body.tickets, "Tickets");
+
+    const booking = inTransaction(database, () => {
+      const event = database.prepare("SELECT * FROM events WHERE id = ?").get(eventId) as unknown as
+        | EventRow
+        | undefined;
+      if (!event) throw new ApiError(404, "Event not found");
+      if (Date.parse(event.starts_at) <= Date.now()) {
+        throw new ApiError(409, "Past events cannot be booked");
+      }
+      if (tickets > event.seats_available) {
+        throw new ApiError(409, `Only ${event.seats_available} seats are available`);
+      }
+
+      const id = randomUUID();
+      const bookedAt = new Date().toISOString();
+      const totalPrice = Number((event.ticket_price * tickets).toFixed(2));
+      database.prepare(`
+        UPDATE events
+        SET seats_available = seats_available - ?, updated_at = ?
+        WHERE id = ?
+      `).run(tickets, bookedAt, event.id);
+      database.prepare(`
+        INSERT INTO bookings (
+          id, user_id, event_id, tickets, total_price, booked_at, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        request.user!.id,
+        event.id,
+        tickets,
+        totalPrice,
+        bookedAt,
+        "confirmed",
+      );
+
+      return {
+        id,
+        eventId: event.id,
+        tickets,
+        totalPrice,
+        bookedAt,
+        status: "confirmed" as const,
+      };
+    });
+
+    response.status(201).json(booking);
+  }));
+
+  app.get("/api/bookings/me", authenticate, route((request, response) => {
+    const bookings = database.prepare(`
+      SELECT
+        bookings.*,
+        events.name AS event_name,
+        events.code AS event_code,
+        events.venue,
+        events.starts_at
+      FROM bookings
+      JOIN events ON events.id = bookings.event_id
+      WHERE bookings.user_id = ?
+      ORDER BY bookings.booked_at DESC
+    `).all(request.user!.id) as unknown as Array<BookingRow & {
+      event_name: string;
+      event_code: string;
+      venue: string;
+      starts_at: string;
+    }>;
+
+    response.json(bookings.map((booking) => ({
+      id: booking.id,
+      eventId: booking.event_id,
+      eventName: booking.event_name,
+      eventCode: booking.event_code,
+      venue: booking.venue,
+      startsAt: booking.starts_at,
+      tickets: booking.tickets,
+      totalPrice: booking.total_price,
+      bookedAt: booking.booked_at,
+      status: booking.status,
+      cancelledAt: booking.cancelled_at,
+    })));
+  }));
+
+  app.post("/api/bookings/:id/cancel", authenticate, route((request, response) => {
+    const bookingId = resourceId(request);
+
+    const cancellation = inTransaction(database, () => {
+      const booking = database.prepare(`
+        SELECT bookings.*, events.starts_at
+        FROM bookings
+        JOIN events ON events.id = bookings.event_id
+        WHERE bookings.id = ?
+      `).get(bookingId) as unknown as (BookingRow & { starts_at: string }) | undefined;
+
+      if (!booking) throw new ApiError(404, "Booking not found");
+      if (booking.user_id !== request.user!.id) {
+        throw new ApiError(403, "You can only cancel your own booking");
+      }
+      if (booking.status === "cancelled") {
+        throw new ApiError(409, "Booking is already cancelled");
+      }
+      if (Date.parse(booking.starts_at) <= Date.now()) {
+        throw new ApiError(409, "Bookings cannot be cancelled after the event starts");
+      }
+
+      const cancelledAt = new Date().toISOString();
+      database.prepare(`
+        UPDATE bookings
+        SET status = 'cancelled', cancelled_at = ?
+        WHERE id = ?
+      `).run(cancelledAt, booking.id);
+      database.prepare(`
+        UPDATE events
+        SET seats_available = seats_available + ?, updated_at = ?
+        WHERE id = ?
+      `).run(booking.tickets, cancelledAt, booking.event_id);
+
+      return { id: booking.id, status: "cancelled" as const, cancelledAt };
+    });
+
+    response.json(cancellation);
   }));
 
   app.use((_request, _response, next) => next(new ApiError(404, "Route not found")));
