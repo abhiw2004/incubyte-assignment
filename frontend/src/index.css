@@ -1,0 +1,31 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color: #18352d;
+  background: #f6f1e7;
+  font-synthesis: none;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+}
+
+button, input, select {
+  font: inherit;
+}
+
+::selection {
+  background: #f97316;
+  color: white;
+}
+
+.paper-grid {
+  background-image:
+    linear-gradient(rgba(26, 55, 47, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(26, 55, 47, 0.045) 1px, transparent 1px);
+  background-size: 28px 28px;
+}

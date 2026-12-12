@@ -2,6 +2,12 @@ import { randomUUID } from "node:crypto";
 import { createUser } from "./app.js";
 import { openDatabase } from "./database.js";
 
+try {
+  process.loadEnvFile("../.env");
+} catch (error) {
+  if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+}
+
 const database = openDatabase(process.env.DATABASE_FILE ?? "./data/evently.sqlite");
 const adminEmail = process.env.ADMIN_EMAIL ?? "admin@evently.dev";
 const adminPassword = process.env.ADMIN_PASSWORD ?? "Admin123!";

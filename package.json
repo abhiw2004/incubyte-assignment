@@ -2,13 +2,16 @@
   "name": "event-ticket-booking-system",
   "private": true,
   "version": "1.0.0",
-  "workspaces": ["backend"],
+  "workspaces": ["backend", "frontend"],
   "scripts": {
-    "dev": "npm run dev -w backend",
-    "build": "npm run build -w backend",
-    "test": "npm run test -w backend",
-    "test:coverage": "npm run test:coverage -w backend",
+    "dev": "concurrently -n API,WEB -c cyan,magenta \"npm run dev -w backend\" \"npm run dev -w frontend\"",
+    "build": "npm run build -w backend && npm run build -w frontend",
+    "test": "npm run test -w backend && npm run test -w frontend",
+    "test:coverage": "npm run test:coverage -w backend && npm run test:coverage -w frontend",
     "db:seed": "npm run db:seed -w backend"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
   },
   "engines": {
     "node": ">=22.5.0"
